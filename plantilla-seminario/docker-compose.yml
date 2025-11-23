@@ -1,0 +1,171 @@
+version: '3.8'
+
+services:
+  # Base de datos PostgreSQL
+  postgres:
+    image: postgres:13-alpine
+    container_name: biblioteca-postgres
+    environment:
+      POSTGRES_DB: biblioteca_db
+      POSTGRES_USER: biblioteca_user
+      POSTGRES_PASSWORD: biblioteca_password
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - biblioteca-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U biblioteca_user -d biblioteca_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Redis para cache y sesiones
+  redis:
+    image: redis:7-alpine
+    container_name: biblioteca-redis
+    ports:
+      - "6379:6379"
+    networks:
+      - biblioteca-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
+  # Microservicio de Autenticación - NOMBRE SIMPLIFICADO
+  auth-service:
+    build: ./microservicio-autenticacion
+    container_name: auth-service
+    ports:
+      - "8001:8001"
+    environment:
+      - ENVIRONMENT=development
+      - SECRET_KEY=biblioteca_jwt_secret_key_2024
+    networks:
+      - biblioteca-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8001/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+  # Microservicio de Catálogo - NOMBRE SIMPLIFICADO
+  catalog-service:
+    build: ./microservicio-catalogo
+    container_name: catalog-service
+    ports:
+      - "8002:8002"
+    environment:
+      - ENVIRONMENT=development
+    depends_on:
+      - auth-service
+    networks:
+      - biblioteca-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8002/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+  # Microservicio de Préstamos - NOMBRE SIMPLIFICADO
+  loans-service:
+    build: ./microservicio-prestamos
+    container_name: loans-service
+    ports:
+      - "8003:8003"
+    environment:
+      - ENVIRONMENT=development
+    depends_on:
+      - auth-service
+    networks:
+      - biblioteca-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8003/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+  # Microservicio de Reservas - NOMBRE SIMPLIFICADO
+  reservations-service:
+    build: ./microservicio-reservas
+    container_name: reservations-service
+    ports:
+      - "8004:8004"
+    environment:
+      - ENVIRONMENT=development
+    depends_on:
+      - auth-service
+    networks:
+      - biblioteca-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8004/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+  # API Gateway
+  api-gateway:
+    build: ./api-gateway
+    container_name: api-gateway
+    ports:
+      - "8000:8000"
+    environment:
+      - ENVIRONMENT=development
+      - JWT_SECRET_KEY=biblioteca_jwt_secret_key_2024
+      - AUTH_SERVICE_HOST=auth-service
+      - AUTH_SERVICE_PORT=8001
+      - CATALOG_SERVICE_HOST=catalog-service
+      - CATALOG_SERVICE_PORT=8002
+      - LOAN_SERVICE_HOST=loans-service
+      - LOAN_SERVICE_PORT=8003
+      - RESERVATION_SERVICE_HOST=reservations-service
+      - RESERVATION_SERVICE_PORT=8004
+    depends_on:
+      - auth-service
+      - catalog-service
+      - loans-service
+      - reservations-service
+    networks:
+      - biblioteca-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
+  # Frontend (Flask)
+  frontend:
+    build: ./frontend
+    container_name: frontend-app
+    ports:
+      - "5000:5000"
+    environment:
+      - FLASK_DEBUG=True
+      - SECRET_KEY=biblioteca_secret_key_2024
+      - API_BASE=http://api-gateway:8000
+    depends_on:
+      - api-gateway
+    networks:
+      - biblioteca-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:5000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+volumes:
+  postgres_data:
+    driver: local
+
+networks:
+  biblioteca-network:
+    driver: bridge
